@@ -66,7 +66,7 @@ function buildRedirectHtml(primaryTarget, backupTarget) {
     <meta name="robots" content="noindex, nofollow" />
     <title>網站已搬遷至新網址</title>
     <noscript>
-      <meta http-equiv="refresh" content="3;url=${escapedPrimary}" />
+      <meta http-equiv="refresh" content="5;url=${escapedPrimary}" />
     </noscript>
     <style>
       :root {
@@ -121,9 +121,49 @@ function buildRedirectHtml(primaryTarget, backupTarget) {
       }
 
       p {
-        margin: 0 0 1.5rem;
+        margin: 0 0 1rem;
         color: var(--muted);
         font-size: 0.975rem;
+      }
+
+      #sec {
+        font-variant-numeric: tabular-nums;
+      }
+
+      .progress {
+        width: 100%;
+        height: 0.375rem;
+        margin: 0 0 1.5rem;
+        background-color: var(--border);
+        border-radius: 999px;
+        overflow: hidden;
+      }
+
+      .progress-fill {
+        width: 100%;
+        height: 100%;
+        background-color: var(--focus);
+        border-radius: inherit;
+        transform-origin: left center;
+      }
+
+      .progress-fill.is-paused {
+        animation-play-state: paused;
+      }
+
+      @media (prefers-reduced-motion: no-preference) {
+        .progress-fill {
+          animation: countdown-bar 5s linear forwards;
+        }
+      }
+
+      @keyframes countdown-bar {
+        from {
+          transform: scaleX(1);
+        }
+        to {
+          transform: scaleX(0);
+        }
       }
 
       .actions {
@@ -170,8 +210,13 @@ function buildRedirectHtml(primaryTarget, backupTarget) {
 
       @media (forced-colors: active) {
         .card,
-        .btn {
+        .btn,
+        .progress {
           border: 1px solid ButtonText;
+        }
+
+        .progress-fill {
+          background-color: Highlight;
         }
       }
     </style>
@@ -179,7 +224,10 @@ function buildRedirectHtml(primaryTarget, backupTarget) {
   <body>
     <main class="card">
       <h1>網站已搬遷至新網址</h1>
-      <p>舊網址快取已自動清理，請更新書籤（3 秒後自動前往新主網址）：</p>
+      <p>舊網址快取已自動清理，請更新書籤（<span id="sec">5</span> 秒後自動前往新主網址）：</p>
+      <div class="progress" aria-hidden="true">
+        <div id="progress-fill" class="progress-fill"></div>
+      </div>
       <div class="actions">
         <a id="primary-link" class="btn btn-primary" href="${escapedPrimary}" rel="noopener">前往新主網址（推薦）</a>
         <a id="backup-link" class="btn btn-secondary" href="${escapedBackup}" rel="noopener">前往備用網址（.pages.dev）</a>
@@ -213,9 +261,48 @@ function buildRedirectHtml(primaryTarget, backupTarget) {
           }
         } catch {}
 
-        window.setTimeout(() => {
-          window.location.replace(primaryUrl);
-        }, 3000);
+        const TOTAL_SECONDS = 5;
+        let remaining = TOTAL_SECONDS;
+        let timerId = null;
+
+        const secEl = document.getElementById("sec");
+        const progressFill = document.getElementById("progress-fill");
+        const prefersReducedMotion =
+          typeof window.matchMedia === "function" &&
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+        const updateReducedMotionProgress = (seconds) => {
+          if (progressFill && prefersReducedMotion) {
+            progressFill.style.transform =
+              "scaleX(" + Math.max(0, seconds) / TOTAL_SECONDS + ")";
+          }
+        };
+
+        const stopCountdown = () => {
+          if (timerId !== null) {
+            window.clearInterval(timerId);
+            timerId = null;
+          }
+          if (progressFill) {
+            progressFill.classList.add("is-paused");
+          }
+        };
+
+        if (primaryLink) primaryLink.addEventListener("click", stopCountdown);
+        if (backupLink) backupLink.addEventListener("click", stopCountdown);
+
+        timerId = window.setInterval(() => {
+          remaining -= 1;
+          if (remaining <= 0) {
+            stopCountdown();
+            if (secEl) secEl.textContent = "0";
+            updateReducedMotionProgress(0);
+            window.location.replace(primaryUrl);
+            return;
+          }
+          if (secEl) secEl.textContent = String(remaining);
+          updateReducedMotionProgress(remaining);
+        }, 1000);
       })();
     </script>
   </body>
