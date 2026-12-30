@@ -147,14 +147,14 @@ function buildRedirectHtml(primaryTarget, backupTarget) {
         transform-origin: left center;
       }
 
-      .progress-fill.is-paused {
-        animation-play-state: paused;
-      }
-
       @media (prefers-reduced-motion: no-preference) {
-        .progress-fill {
+        .progress-fill.is-running {
           animation: countdown-bar 5s linear forwards;
         }
+      }
+
+      .progress-fill.is-paused {
+        animation-play-state: paused;
       }
 
       @keyframes countdown-bar {
@@ -261,9 +261,15 @@ function buildRedirectHtml(primaryTarget, backupTarget) {
           }
         } catch {}
 
+        const TOTAL_MS = 5000;
         const TOTAL_SECONDS = 5;
-        let remaining = TOTAL_SECONDS;
         let timerId = null;
+        let redirectTimeoutId = null;
+        let rafId = null;
+        let started = false;
+        let cancelled = false;
+        let startedAt = 0;
+        let lastSec = TOTAL_SECONDS;
 
         const secEl = document.getElementById("sec");
         const progressFill = document.getElementById("progress-fill");
@@ -271,38 +277,131 @@ function buildRedirectHtml(primaryTarget, backupTarget) {
           typeof window.matchMedia === "function" &&
           window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-        const updateReducedMotionProgress = (seconds) => {
-          if (progressFill && prefersReducedMotion) {
-            progressFill.style.transform =
-              "scaleX(" + Math.max(0, seconds) / TOTAL_SECONDS + ")";
-          }
-        };
+        const now = () =>
+          typeof performance !== "undefined" &&
+          typeof performance.now === "function"
+            ? performance.now()
+            : Date.now();
 
-        const stopCountdown = () => {
+        const isReadyToStart = () =>
+          !document.prerendering && document.visibilityState === "visible";
+
+        const clearTimers = () => {
           if (timerId !== null) {
             window.clearInterval(timerId);
             timerId = null;
           }
+          if (redirectTimeoutId !== null) {
+            window.clearTimeout(redirectTimeoutId);
+            redirectTimeoutId = null;
+          }
+          if (
+            rafId !== null &&
+            typeof window.cancelAnimationFrame === "function"
+          ) {
+            window.cancelAnimationFrame(rafId);
+            rafId = null;
+          }
+        };
+
+        const cleanupStartListeners = () => {
+          document.removeEventListener("prerenderingchange", tryStartCountdown);
+          document.removeEventListener("visibilitychange", tryStartCountdown);
+        };
+
+        const stopCountdown = () => {
+          cancelled = true;
+          cleanupStartListeners();
+          clearTimers();
           if (progressFill) {
             progressFill.classList.add("is-paused");
           }
         };
 
+        const finish = () => {
+          if (cancelled) return;
+          const remainingMs = TOTAL_MS - Math.max(0, now() - startedAt);
+          if (remainingMs > 0) {
+            redirectTimeoutId = window.setTimeout(
+              finish,
+              Math.ceil(remainingMs)
+            );
+            return;
+          }
+          cancelled = true;
+          cleanupStartListeners();
+          clearTimers();
+          if (secEl) secEl.textContent = "0";
+          if (progressFill) {
+            progressFill.classList.remove("is-running");
+            progressFill.style.transform = "scaleX(0)";
+          }
+          const navigate = () => window.location.replace(primaryUrl);
+          if (typeof window.requestAnimationFrame === "function") {
+            rafId = window.requestAnimationFrame(() => {
+              rafId = null;
+              navigate();
+            });
+          } else {
+            navigate();
+          }
+        };
+
+        const tick = () => {
+          if (cancelled) return;
+          const elapsed = Math.max(0, now() - startedAt);
+          const remainingMs = TOTAL_MS - elapsed;
+          if (remainingMs <= 0) {
+            finish();
+            return;
+          }
+          const remainingSec = Math.min(
+            TOTAL_SECONDS,
+            Math.ceil(remainingMs / 1000)
+          );
+          if (remainingSec !== lastSec) {
+            lastSec = remainingSec;
+            if (secEl) secEl.textContent = String(remainingSec);
+            if (progressFill && prefersReducedMotion) {
+              progressFill.style.transform =
+                "scaleX(" + remainingSec / TOTAL_SECONDS + ")";
+            }
+          }
+        };
+
+        const startCountdown = () => {
+          if (started || cancelled) return;
+          started = true;
+          lastSec = TOTAL_SECONDS;
+          if (secEl) secEl.textContent = String(TOTAL_SECONDS);
+          if (progressFill) {
+            progressFill.classList.remove("is-paused");
+            if (prefersReducedMotion) {
+              progressFill.style.transform = "scaleX(1)";
+            } else {
+              progressFill.classList.add("is-running");
+            }
+          }
+          startedAt = now();
+          timerId = window.setInterval(tick, 100);
+          redirectTimeoutId = window.setTimeout(finish, TOTAL_MS);
+        };
+
+        function tryStartCountdown() {
+          if (started || cancelled || !isReadyToStart()) return;
+          cleanupStartListeners();
+          startCountdown();
+        }
+
         if (primaryLink) primaryLink.addEventListener("click", stopCountdown);
         if (backupLink) backupLink.addEventListener("click", stopCountdown);
 
-        timerId = window.setInterval(() => {
-          remaining -= 1;
-          if (remaining <= 0) {
-            stopCountdown();
-            if (secEl) secEl.textContent = "0";
-            updateReducedMotionProgress(0);
-            window.location.replace(primaryUrl);
-            return;
-          }
-          if (secEl) secEl.textContent = String(remaining);
-          updateReducedMotionProgress(remaining);
-        }, 1000);
+        if (isReadyToStart()) {
+          startCountdown();
+        } else {
+          document.addEventListener("prerenderingchange", tryStartCountdown);
+          document.addEventListener("visibilitychange", tryStartCountdown);
+        }
       })();
     </script>
   </body>
